@@ -120,22 +120,30 @@ export const codeAgentFunction = inngest.createFunction(
       return { skipped: true };
     }
 
-    // Verify API keys are available
-    if (!process.env.OPENAI_API_KEY) {
-      console.error("❌ OPENAI_API_KEY is not set!");
-      throw new Error("OpenAI API key is missing");
-    }
-    if (!process.env.E2B_API_KEY) {
-      console.error("❌ E2B_API_KEY is not set!");
-      throw new Error("E2B API key is missing");
-    }
-    console.log("✅ API keys verified");
-
     const sandboxId = await step.run("get-sandbox-id", async () => {
+      const missingKeys = ["OPENAI_API_KEY", "E2B_API_KEY"].filter((key) => !process.env[key]?.trim());
+      if (missingKeys.length > 0) {
+        const { projectId, messageId } = eventData;
+        const isApp = eventData.isApp === true;
+        const content = `The build worker is missing ${missingKeys.join(" and ")}. See .env.example to configure the worker, then try again. No credits were used.`;
+        console.error(content);
+        await commitBuildReply({
+          projectId,
+          isApp,
+          messageId,
+          creditCost: 0,
+          outcome: "failed",
+          write: (tx, at) => writeBuildReply(tx, { isApp, projectId, at, type: "ERROR", content }),
+        });
+        return null;
+      }
+
+      console.log("✅ API keys verified");
       const sandbox = await Sandbox.create(process.env.E2B_TEMPLATE_ID || "htrjn0k08ekwyjfwkcpo");
       await sandbox.setTimeout(SANDBOX_TIMEOUT);
       return sandbox.sandboxId;
     });
+    if (sandboxId === null) return { skipped: true };
 
     const { previousMessages, projectTechStack, previousFiles, useAdvancedReasoning, ownerId, supabase, knowledge } = await step.run("get-project-data", async () => {
       const formattedMessages:Message[]=[];
